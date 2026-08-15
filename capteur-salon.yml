@@ -1,0 +1,73 @@
+substitutions:
+  device_name: capteur-salon
+  lieu: Salon
+
+esphome:
+  name: ${device_name}
+  comment: Capteur temperature et humidite interieur
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 15min
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+mqtt:
+  broker: !secret mqtt_broker
+  topic_prefix: capteurs/${device_name}
+  discovery: false
+  birth_message:
+    topic: capteurs/${device_name}/statut
+    payload: en_ligne
+    retain: true
+  will_message:
+    topic: capteurs/${device_name}/statut
+    payload: hors_ligne
+    retain: true
+
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: true
+
+sensor:
+  - platform: sht4x
+    address: 0x44
+    update_interval: 20s
+    temperature:
+      name: Temperature ${lieu}
+      state_topic: capteurs/${device_name}/temperature
+      accuracy_decimals: 2
+      filters:
+        - median:
+            window_size: 3
+            send_every: 3
+    humidity:
+      name: Humidite ${lieu}
+      state_topic: capteurs/${device_name}/humidite
+      accuracy_decimals: 1
+      filters:
+        - median:
+            window_size: 3
+            send_every: 3
+
+  - platform: wifi_signal
+    name: Signal WiFi ${lieu}
+    state_topic: capteurs/${device_name}/rssi
+    update_interval: 300s
+
+  - platform: uptime
+    name: Uptime ${lieu}
+    state_topic: capteurs/${device_name}/uptime
+    update_interval: 300s
