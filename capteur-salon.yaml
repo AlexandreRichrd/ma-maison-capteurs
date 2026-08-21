@@ -18,6 +18,9 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   reboot_timeout: 15min
+  output_power: 8.5dB
+  enable_btm: false
+  enable_rrm: false
 
 ota:
   - platform: esphome
@@ -25,6 +28,7 @@ ota:
 
 mqtt:
   broker: !secret mqtt_broker
+  port: 1883
   topic_prefix: capteurs/${device_name}
   discovery: false
   birth_message:
@@ -35,6 +39,7 @@ mqtt:
     topic: capteurs/${device_name}/statut
     payload: hors_ligne
     retain: true
+  log_topic: null
 
 i2c:
   sda: GPIO8
