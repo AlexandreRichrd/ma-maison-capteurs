@@ -1,0 +1,119 @@
+# =============================================================
+#  Capteur extérieur — FireBeetle ESP32 + DS18B20 + LiPo/solaire
+#  Réveil toutes les 2 minutes, mesure, publication MQTT, sommeil
+# =============================================================
+
+substitutions:
+  nom_court: capteur-exterieur
+  intervalle: 2min
+
+esphome:
+  name: ${nom_court}
+  friendly_name: Capteur Extérieur
+  on_boot:
+    priority: -100          # tout est initialisé, Wi-Fi en cours
+    then:
+      - script.execute: cycle_de_mesure
+
+esp32:
+  board: firebeetle32       # DFRobot FireBeetle ESP32 (ESP32 classique)
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+  baud_rate: 0               # coupe l'UART. À commenter pour voir les logs USB
+
+# --- Wi-Fi : optimisé pour se connecter le plus vite possible ---
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true        # ne scanne pas tous les canaux
+  output_power: 17dB        # plus fort qu'en intérieur : dehors, un échec
+                            # de connexion coûte 30 s d'éveil
+  reboot_timeout: 0s        # pas de reboot si le Wi-Fi manque
+  manual_ip:                # IP fixe = pas de négociation DHCP au réveil
+    static_ip: 192.168.1.22       # <-- à choisir, hors plage DHCP
+    gateway: 192.168.1.1          # <-- ta box
+    subnet: 255.255.255.0
+
+mqtt:
+  broker: !secret mqtt_broker
+  username: !secret mqtt_user
+  password: !secret mqtt_password
+  discovery: false
+  birth_message:            # vides = désactivés, sinon "hors_ligne"
+  will_message:             # serait publié toutes les 2 minutes
+  on_message:
+    # Fenêtre OTA : publier "on" en retained sur ce topic pour que l'ESP
+    # reste éveillé au prochain réveil et accepte un flash réseau.
+    - topic: capteurs/${nom_court}/ota
+      payload: "on"
+      then:
+        - deep_sleep.prevent: sommeil
+        - logger.log: "Mode OTA : sommeil suspendu"
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# --- Sommeil profond ---
+deep_sleep:
+  id: sommeil
+  sleep_duration: ${intervalle}
+  run_duration: 30s         # garde-fou : on dort même si le Wi-Fi rate
+
+# --- La sonde 1-Wire ---
+one_wire:
+  - platform: gpio
+    pin: GPIO4              # pull-up 5,1 kΩ vers le 3,3 V obligatoire
+
+sensor:
+  - platform: dallas_temp
+    id: sonde
+    address: 0xf50000006dfecc28
+    state_topic: capteurs/${nom_court}/temperature
+    accuracy_decimals: 2
+    resolution: 12
+    update_interval: never        # déclenché par le script
+    filters:
+      - filter_out: nan
+
+  - platform: wifi_signal
+    id: rssi
+    state_topic: capteurs/${nom_court}/rssi
+    accuracy_decimals: 0
+    update_interval: never
+
+  # --- Tension batterie ---
+  # GPIO36 = A0 sur la FireBeetle. Broche d'entrée seule, sur ADC1 :
+  # c'est le bon choix (ADC2 est inutilisable quand le Wi-Fi tourne).
+  - platform: adc
+    id: batterie
+    pin: GPIO36
+    state_topic: capteurs/${nom_court}/batterie
+    attenuation: 11db             # ESP32 classique : 11db, pas 12db
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - multiply: 1.946            # calibré au multimètre
+
+# --- Le cycle : attendre MQTT, mesurer, publier, dormir ---
+script:
+  - id: cycle_de_mesure
+    then:
+      - wait_until:
+          condition:
+            mqtt.connected:
+          timeout: 25s
+      - if:
+          condition:
+            mqtt.connected:
+          then:
+            - component.update: sonde
+            - component.update: rssi
+            - component.update: batterie
+            - delay: 2s               # conversion DS18B20 (~750 ms) + envoi
+          else:
+            - logger.log: "MQTT injoignable, on dort et on réessaie"
+      - deep_sleep.enter: sommeil
