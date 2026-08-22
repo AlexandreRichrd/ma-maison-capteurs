@@ -85,18 +85,53 @@ sensor:
     accuracy_decimals: 0
     update_interval: never
 
-  # --- Tension batterie ---
+  # --- Niveau de batterie ---
   # GPIO36 = A0 sur la FireBeetle. Broche d'entrée seule, sur ADC1 :
   # c'est le bon choix (ADC2 est inutilisable quand le Wi-Fi tourne).
+  # Publie un pourcentage plutôt que la tension brute — cohérent avec la
+  # sonde de température, qui publie des °C et non une valeur ADC. La
+  # courbe de calibrate_linear est une approximation générique LiPo 1S
+  # (3,7 V nominal, 4,2 V plein), pas une mesure de laboratoire : la courbe
+  # réelle est plate au milieu de la décharge puis chute brutalement en
+  # fin de charge, mais c'est suffisant pour un indicateur de niveau
+  # approximatif.
   - platform: adc
     id: batterie
     pin: GPIO36
     state_topic: capteurs/${nom_court}/batterie
     attenuation: 11db             # ESP32 classique : 11db, pas 12db
-    accuracy_decimals: 2
+    accuracy_decimals: 0          # un pourcentage n'a pas besoin de décimales
+    # La plateforme adc déduit V/voltage par défaut — plus vrai une fois les
+    # filtres appliqués, donc explicite plutôt que laissé au défaut trompeur.
+    unit_of_measurement: "%"
+    device_class: battery
     update_interval: never
     filters:
-      - multiply: 1.946            # calibré au multimètre
+      - multiply: 1.946            # ADC -> tension réelle (calibré au multimètre)
+      - calibrate_linear:           # tension -> pourcentage, courbe LiPo 1S
+          datapoints:
+            - 3.27 -> 0
+            - 3.61 -> 5
+            - 3.69 -> 10
+            - 3.71 -> 15
+            - 3.73 -> 20
+            - 3.75 -> 25
+            - 3.77 -> 30
+            - 3.79 -> 35
+            - 3.80 -> 40
+            - 3.82 -> 45
+            - 3.84 -> 50
+            - 3.85 -> 55
+            - 3.87 -> 60
+            - 3.91 -> 65
+            - 3.95 -> 70
+            - 3.98 -> 75
+            - 4.02 -> 80
+            - 4.08 -> 85
+            - 4.11 -> 90
+            - 4.15 -> 95
+            - 4.20 -> 100
+      - lambda: 'return std::min(std::max(x, 0.0f), 100.0f);'  # clamp 0-100
 
 # --- Le cycle : attendre MQTT, mesurer, publier, dormir ---
 script:
